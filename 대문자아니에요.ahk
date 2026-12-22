@@ -3273,6 +3273,52 @@ EdgeCloseBlankTab(before) {
     }
 }
 
+; Caps Lock + M M (탐색기·바탕화면, M 을 빠르게 두 번): 고른 PDF(1개 이상)를 마르크다운 앱으로 .md 변환 - 2026-12-22
+;   단축키 지정은 대문자아니에요.ini [capsmap] (설정 창에서 키를 바꿀 수 있음). 여러 개면 파일 이름순으로 마르크다운이 차례로 변환
+PdfToMarkdown() {
+    cls := WinGetClass("A")
+    if !(cls = "CabinetWClass" || cls = "ExploreWClass" || cls = "Progman" || cls = "WorkerW") {
+        TrayTip("대문자아니에요", "파일 탐색기나 바탕화면에서 PDF 를 고르고 눌러 주세요.", 2)
+        return
+    }
+    ; 고른 파일은 복사(Ctrl+C)로 읽음 - 윈도우 11 탭 탐색기에서도 지금 탭 기준
+    list := ""
+    saved := ClipboardAll()
+    A_Clipboard := ""
+    Send "^c"
+    if ClipWait(1)
+        for line in StrSplit(A_Clipboard, "`n", "`r")
+            if (StrLower(SubStr(line, -4)) = ".pdf" && FileExist(line) && !InStr(FileExist(line), "D"))
+                list .= line "`n"
+    A_Clipboard := saved
+    if (list = "") {
+        TrayTip("대문자아니에요", "고른 PDF 가 없습니다.", 2)
+        return
+    }
+    if !MarkdownApp(&pyw, &script) {
+        MsgBox("마르크다운 앱을 찾지 못했습니다.`n`n· 처음이면 내려받기: https://github.com/GunsNtulips/markdowN. (주소 끝의 마침표까지)`n· 마르크다운 폴더의 PDF_MD_설치_해제.bat 을 실행해 1(설치)을 한 뒤 다시 눌러 주세요. (폴더를 옮겼어도 다시 설치)", "마르크다운", "Icon!")
+        return
+    }
+    args := '"' script '"'
+    for f in StrSplit(Sort(RTrim(list, "`n"), "CL"), "`n")   ; 파일 이름순
+        args .= ' "' f '"'
+    try ShellRunUnelevated(pyw, args)               ; 일반 권한으로 (만들어진 .md 가 관리자 소유가 되지 않게)
+    catch
+        Run('"' pyw '" ' args)
+}
+
+; 마르크다운 앱 위치: 설치할 때 등록한 오른쪽 클릭 메뉴 명령에서 읽음 (폴더를 옮기고 다시 설치해도 따라감)
+MarkdownApp(&pyw, &script) {
+    pyw := "", script := ""
+    try cmd := RegRead("HKCU\Software\Classes\SystemFileAssociations\.pdf\shell\ConvertToMD\command")
+    catch
+        return false
+    if !RegExMatch(cmd, '^"([^"]+)"\s+"([^"]+)"', &m)
+        return false
+    pyw := m[1], script := m[2]
+    return FileExist(pyw) && FileExist(script)
+}
+
 ; 관리자 권한 앱에서 프로그램을 일반 권한으로 실행 (바탕화면 탐색기의 ShellExecute 사용)
 ShellRunUnelevated(file, args := "") {
     shellWindows := ComObject("Shell.Application").Windows
@@ -6364,8 +6410,14 @@ UserCapsDecide(k) {
     e := (cnt >= 2) ? UserCapsMatch(k, true) : ""
     if !IsObject(e)                                 ; 한 번 눌렀거나, 이 앱에 두 번 지정이 없으면 한 번 지정
         e := UserCapsMatch(k)
-    if IsObject(e)
+    if IsObject(e) {
         UserCapsSend(e.send)
+        return
+    }
+    ; 이 앱에 두 번 지정만 있는 키(탐색기 M M 등)를 한 번 눌렀으면 원래 기본 단축키(M = 새마을금고)를 실행 - 2026-12-22
+    b := (cnt >= 2 && IsObject(BuiltinSteps(k " " k))) ? k " " k : k
+    if !CAPS_OFF.Has(b)
+        RunBuiltinSteps(b)
 }
 
 ; 겹글쇠(예: 한글 Ctrl+N, T → ^n,t)는 쉼표마다 잠깐 쉬고 차례로 입력
@@ -6707,6 +6759,7 @@ BuiltinFuncDesc(name, arg := "") {
         "ExcelSaveAsBinary", "엑셀: 바이너리(.xlsb)가 아니면 같은 이름의 .xlsb 로 다른 이름으로 저장 (이미 .xlsb 면 건너뜀)",
         "ExplorerImagesToExcel", "탐색기: 선택한 이미지·PDF(쪽마다 이미지로 변환)를 엑셀 현재 셀부터 아래로 반 페이지 높이(12.9 cm)로 넣기",
         "OpenIU",            "더존 ERP iU 실행 + 창 최대화 (로그인 뒤 열리는 창도 최대화)",
+        "PdfToMarkdown",     "탐색기·바탕화면: 선택한 PDF(여러 개 가능)를 마르크다운 앱으로 .md 변환",
         "PdfMerge",          "엣지: 지금 창의 PDF 탭 병합 / 탐색기: 선택한 PDF 병합")
     if (name = "OpenChromeProfile")
         return "크롬 '" arg "' 프로필로 새 창 열기 + 창 최대화"
