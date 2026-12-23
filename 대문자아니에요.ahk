@@ -1974,7 +1974,13 @@ ExcelJournalFill() {
         xl.ScreenUpdating := false
         calcOld := xl.Calculation
         xl.Calculation := -4135                                       ; 수동 계산
+        dup := JournalSplitDupCols(ws, hr, ds, last, jc)             ; 한 전표에 같은 계정이 여러 줄이면 그 계정 열을 줄 수만큼 (2026-12-23)
+        if dup.Count {
+            ur := ws.UsedRange, uCol := ur.Column + ur.Columns.Count - 1
+            jc := JournalCols(ws.Range(ws.Cells(hr, 1), ws.Cells(hr, uCol)).Value2, uCol)
+        }
         JournalWriteFormulas(ws, tr, last, jc)                        ; 틀 행 + 전표 행 모두
+        JournalDupFormulas(ws, hr, tr, last, jc, dup)                 ; 여러 줄 계정 열만 n번째 줄 금액으로
         xl.Calculation := calcOld, calcOld := ""
         xl.ScreenUpdating := true
     } catch as err {
@@ -1984,6 +1990,86 @@ ExcelJournalFill() {
         return "STOP"
     }
     try WinActivate("ahk_id " hw)
+}
+
+; 엑셀: Caps Lock + J J - 한 전표 안에 같은 계정이 여러 줄이면(예: 차변 8억·대변 8억 상계) 그 계정 열을 줄 수만큼 나란히 둠 - 2026-12-23
+;   ① 전에 넣은 열(바로 왼쪽 열과 제목이 같은 열)을 먼저 지움 ② 찾은 전표들에서 (전표, 계정)별 줄 수를 세어 계정마다 가장 많은 줄 수
+;   ③ 2줄 이상인 계정 열 오른쪽에 (줄 수 - 1)개 열을 넣고 그 열을 통째로 복사(제목·1·2행 합계 수식·서식)
+;   반환: Map(계정 제목 → 줄 수) - 2줄 이상인 계정만. 이름(분개_…)을 못 찾으면 빈 Map
+JournalSplitDupCols(ws, hr, ds, last, jc) {
+    dup := Map()
+    c := jc.acctEnd
+    while (c > jc.first) {                                          ; ① 지난번에 넣은 열 지우기
+        if (Trim(ws.Cells(hr, c).Text) != "" && Trim(ws.Cells(hr, c).Text) = Trim(ws.Cells(hr, c - 1).Text))
+            ws.Columns(c).Delete()
+        c--
+    }
+    JournalNamesTrim(ws)                                            ; 이름(분개_…)을 원본의 실제 마지막 행까지로
+    try {
+        rd := ws.Names.Item("분개_일자전표").RefersToRange
+        ra := ws.Names.Item("분개_C계정").RefersToRange
+    } catch
+        return dup
+    vset := Map()
+    bv := ws.Range(ws.Cells(1, 2), ws.Cells(last, 2)).Value2
+    Loop last - ds + 1
+        if ((v := SafeArrStr(bv, A_Index + ds - 1, 1)) != "")
+            vset[v] := 1
+    if !vset.Count
+        return dup
+    dv := rd.Value2, av := ra.Value2                                ; ② (전표, 계정)별 줄 수
+    nr := Min(rd.Rows.Count, ra.Rows.Count)
+    cnt := Map(), mx := Map()
+    Loop nr {
+        i := A_Index
+        v := SafeArrStr(dv, i, 1)
+        if !vset.Has(v)
+            continue
+        a := SafeArrStr(av, i, 1)
+        k := v "|" a
+        cnt[k] := (cnt.Has(k) ? cnt[k] : 0) + 1
+        if (cnt[k] > (mx.Has(a) ? mx[a] : 0))
+            mx[a] := cnt[k]
+    }
+    ur := ws.UsedRange, uCol := ur.Column + ur.Columns.Count - 1
+    jc2 := JournalCols(ws.Range(ws.Cells(hr, 1), ws.Cells(hr, uCol)).Value2, uCol)
+    c := jc2.acctEnd                                                ; ③ 오른쪽부터 넣어야 앞 열 위치가 안 바뀜
+    while (c >= jc2.first) {
+        a := Trim(ws.Cells(hr, c).Text)
+        if (mx.Has(a) && mx[a] > 1) {
+            n := mx[a] - 1
+            dst := ws.Range(ws.Cells(1, c + 1), ws.Cells(1, c + n)).EntireColumn
+            dst.Insert()
+            ws.Columns(c).Copy(ws.Range(ws.Cells(1, c + 1), ws.Cells(1, c + n)).EntireColumn)
+            dup[a] := mx[a]
+        }
+        c--
+    }
+    return dup
+}
+
+; 여러 줄 계정 열(같은 제목이 나란히 있는 열들)에 "그 전표의 그 계정 n번째 줄 금액" 수식 - n = 왼쪽부터 같은 제목이 몇 번째인지
+;   예) =IFERROR(INDEX(FILTER(분개_금액,(분개_일자전표=$B6)*(분개_C계정=E$4)),COUNTIF($C$4:E$4,E$4)),0)
+JournalDupFormulas(ws, hr, r1, r2, jc, dup) {
+    if !dup.Count
+        return
+    colLetter(c) => RegExReplace(ws.Cells(1, c).Address(false, false), "\d+")
+    F := colLetter(jc.first)
+    c := jc.first
+    while (c <= jc.acctEnd) {
+        a := Trim(ws.Cells(hr, c).Text)
+        if !dup.Has(a) {
+            c++
+            continue
+        }
+        e := c
+        while (e + 1 <= jc.acctEnd && Trim(ws.Cells(hr, e + 1).Text) = a)
+            e++
+        L := colLetter(c)
+        f := "=IFERROR(INDEX(FILTER(분개_금액,(분개_일자전표=$B" r1 ")*(분개_C계정=" L "$" hr ")),COUNTIF($" F "$" hr ":" L "$" hr "," L "$" hr ")),0)"
+        ws.Range(ws.Cells(r1, c), ws.Cells(r2, e)).Formula2 := f
+        c := e + 1
+    }
 }
 
 ; 엑셀: 전표 시트에서 계정 열(C열~마지막 계정, 예전 모양은 D열~)마다 1행 절대값 합계가 0이면 윤곽 그룹으로 접고, 0보다 크면 그룹에서 빼고 펼침
