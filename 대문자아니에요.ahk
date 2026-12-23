@@ -915,7 +915,8 @@ ExcelColumnPercent() {
 ;   ① 원본 시트를 맨 끝에 복사 → 적요·거래처는 원본 열 그대로(2행 제목만 바꿈) → 맨 앞 A 일자-전표 · B C계정 · C +차변/-대변 → 값으로
 ;      수식에 쓴 원본 열(1행에 표시가 있는 열, 적요·거래처 빼고 + ^차변^ 오른쪽 대변 열) 삭제 → 임시 행 삭제
 ;      맑은 고딕 11, C열 숫자 서식·오른쪽 정렬, A1:C1 가운데, 1행 줄 바꿈, A~C열 너비 자동(적요 등 원본 열 너비는 그대로), 필터, C2 틀 고정
-;   ② 맨 끝에 '모든 전표': 1행 ABS(절대값 합계) · 2행 합계 · 4행 제목 · 5행부터 전표, A열 Balance = 계정 열만 합계, 적요는 "/" 로 합침
+;   ② 맨 끝에 '전표 검색' 틀: 1행 ABS(절대값 합계) · 2행 합계 · 4행 제목(모든 계정) · 5행 틀 행 + 시트 전용 이름(분개_…)
+;      (2026-12-23 예전 '모든 전표'(전표마다 한 줄, 값)는 만들지 않음 - 전표 행은 J J 가 수식으로 채움)
 ExcelJournalBuild() {
     hw := WinExist("ahk_class XLMAIN")
     xl := hw ? ExcelAppFromWindow(hw) : ""
@@ -1173,19 +1174,20 @@ ExcelJournalBuild() {
                 accts.Push(A_LoopField)
         }
         nV := Max(order.Length, 1), nA := Max(accts.Length, 1)
-        JL("② 모든 전표  전표 " order.Length "  계정 " accts.Length)
+        JL("② 전표 검색 틀  전표 " order.Length "  계정 " accts.Length)
         data := ""                                                    ; 원본 읽은 값은 더 안 씀 → 메모리 비움
 
         JobCheckAbort()
         JobProgressFrac(0.8)
         ws := wb.Worksheets.Add(, src)                                ; 정리본 바로 뒤(맨 끝)
-        try ws.Name := "모든 전표"
+        try ws.Name := "전표 검색"                                    ; 2026-12-23 '모든 전표' 대신 전표 검색 틀을 바로 만듦 (전표 행은 쓰지 않음)
         sh := "='" StrReplace(src.Name, "'", "''") "'!"
         jzL := colL(src, Max(jz, 1))
         for pair in [["분개_일자전표", "$A$2:$A$" last], ["분개_C계정", "$B$2:$B$" last], ["분개_금액", "$C$2:$C$" last], ["분개_적요", "$" jzL "$2:$" jzL "$" last]] {
             try ws.Names.Item(pair[1]).Delete()
             ws.Names.Add(pair[1], sh pair[2])                         ; 이 시트 전용 이름 (전표 검색 시트·J J 가 씀)
         }
+        nV := 1                                                       ; 5행 = 틀 행 하나 (전표번호는 사용자가 B6 부터 넣고 J J)
         acctEnd := 2 + nA, jcol := acctEnd + 1, lastRow := 4 + nV
         aL := colL(ws, acctEnd)
         ws.Cells.Font.Name := "맑은 고딕"
@@ -1200,74 +1202,7 @@ ExcelJournalBuild() {
             r4.NumberFormat := "@"
             r4.Value2 := ComArr1(accts)
         }
-        if order.Length {
-            bv := ComObjArray(12, nV, 1), jv := ComObjArray(12, nV, 1)
-            longest := 0
-            for i, k in order {
-                bv[i - 1, 0] := k
-                t := ""
-                for x in notes[i]
-                    t .= (t = "" ? "" : "/") x
-                if (StrLen(t) > 32000)                                ; 엑셀 셀 한 칸 글자 한도(32767) 넘으면 자름
-                    t := SubStr(t, 1, 32000)
-                longest := Max(longest, StrLen(t))
-                jv[i - 1, 0] := t
-            }
-            JL("  일자-전표 쓰기")
-            ws.Range("B5:B" lastRow).NumberFormat := "@"
-            ws.Range("B5:B" lastRow).Value2 := bv
-            bv := ""
-            ; 적요: 글자 형식으로 먼저 바꿔 쓰고(엑셀이 "-…"·"=…"·"1/2" 같은 글을 수식·날짜로 바꾸려다 0x8007000E 가 남),
-            ;       2000행씩 나눠 쓰며 실패한 묶음은 한 칸씩 씀. 다 쓴 뒤 일반 서식으로 되돌림 (전표 검색·J J 가 수식을 넣음) (2026-12-21)
-            JL("  적요 쓰기  가장 긴 적요 " longest " 자")
-            jr := ws.Range(ws.Cells(5, jcol), ws.Cells(lastRow, jcol))
-            jr.NumberFormat := "@"
-            r0 := 0
-            while (r0 < nV) {
-                cnt := Min(2000, nV - r0)
-                cv2 := ComObjArray(12, cnt, 1)
-                Loop cnt
-                    cv2[A_Index - 1, 0] := jv[r0 + A_Index - 1, 0]
-                try
-                    ws.Range(ws.Cells(5 + r0, jcol), ws.Cells(4 + r0 + cnt, jcol)).Value2 := cv2
-                catch as e2 {
-                    JL("    적요 " (r0 + 1) "~" (r0 + cnt) " 묶음 실패 → 한 칸씩: " e2.Message)
-                    Loop cnt {
-                        i := r0 + A_Index
-                        try
-                            ws.Cells(4 + i, jcol).Value2 := jv[i - 1, 0]
-                        catch
-                            JL("    적요 못 씀 " (4 + i) " 행: " SubStr(jv[i - 1, 0], 1, 80))
-                    }
-                }
-                cv2 := ""
-                r0 += cnt
-            }
-            jv := ""
-            JournalGeneralFmt(jr)
-            ; 전표 × 계정 금액: 큰 분개장(전표 수 × 계정 수)은 한 번에 쓰면 메모리 부족(0x8007000E) → 행을 나눠서 씀 (2026-12-21)
-            if accts.Length {
-                step := Max(50, 50000 // nA), r0 := 0
-                while (r0 < nV) {
-                    cnt := Min(step, nV - r0)
-                    mv := ComObjArray(12, cnt, nA)
-                    Loop cnt {
-                        i := A_Index, k := order[r0 + i]
-                        for a, g in accts {
-                            key := k "`t" g
-                            if sums.Has(key)                   ; 그 전표에 없는 계정은 빈칸 (0 을 모두 채우면 엑셀 메모리가 모자람)
-                                mv[i - 1, a - 1] := sums[key] + 0.0
-                        }
-                    }
-                    JL("  금액 쓰기 " (r0 + 1) "~" (r0 + cnt) " 행 × " nA " 열")
-                    ws.Range(ws.Cells(5 + r0, 3), ws.Cells(4 + r0 + cnt, acctEnd)).Value2 := mv
-                    mv := ""
-                    r0 += cnt
-                    JobCheckAbort()
-                    JobProgressFrac(0.8 + 0.12 * r0 / nV)
-                }
-            }
-        }
+        ws.Range("B5:B100001").NumberFormat := "@"                    ; 붙여 넣는 전표번호가 날짜·숫자로 바뀌지 않게
         JL("  합계 수식")
         ws.Range("A5:A" lastRow).Formula := "=SUM(C5:" aL "5)"            ; Balance = 계정 열만 (적요 전까지)
         ws.Range("C2:" aL "2").Formula := "=SUM(C5:C100001)"
@@ -1292,7 +1227,7 @@ ExcelJournalBuild() {
         ws.Columns(2).AutoFit()                                       ; B열(일자-전표) 너비 자동
         ws.Rows(4).AutoFit()
         xl.ScreenUpdating := true                                     ; 틀 고정은 화면을 켠 뒤에
-        ; 틀 고정: 정리본 C2, 모든 전표 C5
+        ; 틀 고정: 정리본 C2, 전표 검색 C5
         src.Activate()
         win := xl.ActiveWindow
         win.FreezePanes := false
@@ -1407,8 +1342,10 @@ ComArr1(a) {
     return arr
 }
 
-; 엑셀: Caps Lock + H - '모든 전표' 시트에서 주말·공휴일(대체·임시 공휴일 포함) 전표만 남긴 시트를 같은 모양으로 만듦
-;   일자-전표(B열) 앞 10글자(yyyy-mm-dd)로 판단. 일자가 없는 전표는 뺌
+; 엑셀: Caps Lock + H - 주말·공휴일(대체·임시 공휴일 포함) 전표만 모은 시트를 전표 검색과 같은 모양으로 만듦 - 2026-12-23 정리본 기준
+;   '전표 검색' 시트(없으면 예전 '모든 전표')를 맨 끝에 복사 → 정리본(분개_일자전표)에서 주말·공휴일 전표번호를 모아 B열에 넣고
+;   J J 와 같은 세 단계(정리 → 수식 채우기(같은 계정 양수·음수 나눔) → 빈 계정 열 접기)를 그 시트에서 실행
+;   일자-전표 앞 10글자(yyyy-mm-dd)로 판단. 일자가 없는 전표는 뺌
 ;   공휴일 목록은 KoreaHolidays(). 목록에 없는 날(새로 지정된 임시 공휴일 등)은 대문자아니에요.ini [holidays] 의 extra= 에 2027-01-02,2027-03-04 처럼 더 적으면 됨
 ExcelHolidaySheet() {
     hw := WinExist("ahk_class XLMAIN")
@@ -1418,54 +1355,48 @@ ExcelHolidaySheet() {
         MsgBox("엑셀에 연결하지 못했습니다. 엑셀 창을 한 번 클릭한 뒤 다시 눌러 주세요.", title, "Icon! T8")
         return "STOP"
     }
-    calcOld := ""
     try {
         wb := xl.ActiveWorkbook
-        src := ""
-        try src := wb.Worksheets.Item("모든 전표")
-        if !IsObject(src) {
-            MsgBox("'모든 전표' 시트가 없습니다. 먼저 Caps Lock + J 로 만들어 주세요.", title, "Icon! T10")
-            return "STOP"
-        }
-        hr := JournalHeaderRow(src)
-        if !hr {
-            MsgBox("'모든 전표' 시트 모양이 아닙니다. (B열 제목 = +차변/-대변)", title, "Icon! T10")
-            return "STOP"
-        }
-        ur := src.UsedRange
-        uRow := ur.Row + ur.Rows.Count - 1, uCol := ur.Column + ur.Columns.Count - 1
-        if (uRow <= hr) {
-            MsgBox("'모든 전표' 시트에 전표가 없습니다.", title, "Icon! T8")
-            return "STOP"
-        }
-        bv := src.Range(src.Cells(hr + 1, 2), src.Cells(uRow, 2)).Value2
-        n := uRow - hr
-        hol := KoreaHolidays()
-        keepRow := Map(), keep := 0, last := 0
-        Loop n {
-            k := SafeArrStr(bv, A_Index, 1)
-            if (k = "")
-                continue
-            last := A_Index
-            if !RegExMatch(k, "^(\d{4})-(\d{2})-(\d{2})", &dm)
-                continue
-            d := dm[1] dm[2] dm[3]
-            wd := ""
-            try wd := FormatTime(d, "WDay")                            ; 1 = 일요일, 7 = 토요일
-            if (wd = "")
-                continue
-            if (wd = 1 || wd = 7 || hol.Has(dm[0])) {
-                keepRow[A_Index] := 1, keep++
+        tpl := ""
+        for nm0 in ["전표 검색", "모든 전표"] {
+            try {
+                tpl := wb.Worksheets.Item(nm0)
+                break
             }
         }
-        if !keep {
-            MsgBox("'모든 전표' 에 주말·공휴일 전표가 없습니다.", title, "Iconi T8")
+        if !IsObject(tpl) || !JournalHeaderRow(tpl) {
+            MsgBox("'전표 검색' 시트가 없습니다. 먼저 Caps Lock + J 로 만들어 주세요.", title, "Icon! T10")
             return "STOP"
         }
-        calcOld := xl.Calculation
-        xl.Calculation := -4135
-        xl.ScreenUpdating := false
-        src.Copy(, wb.Worksheets.Item(wb.Worksheets.Count))          ; 맨 끝에 복사 (모양 그대로)
+        rd := ""
+        try rd := tpl.Names.Item("분개_일자전표").RefersToRange
+        if !IsObject(rd) {
+            MsgBox("'" tpl.Name "' 시트에 이름 분개_일자전표 가 없습니다. Caps Lock + J 로 다시 만들어 주세요.", title, "Icon! T10")
+            return "STOP"
+        }
+        JournalNamesTrim(tpl)                                         ; 정리본 실제 마지막 행까지
+        rd := tpl.Names.Item("분개_일자전표").RefersToRange
+        dv := rd.Value2
+        hol := KoreaHolidays()
+        seen := Map(), list := ""
+        Loop rd.Rows.Count {
+            k := SafeArrStr(dv, A_Index, 1)
+            if (k = "" || seen.Has(k))
+                continue
+            seen[k] := 1
+            if !RegExMatch(k, "^(\d{4})-(\d{2})-(\d{2})", &dm)
+                continue
+            wd := ""
+            try wd := FormatTime(dm[1] dm[2] dm[3], "WDay")            ; 1 = 일요일, 7 = 토요일
+            if (wd = 1 || wd = 7 || hol.Has(dm[0]))
+                list .= (list = "" ? "" : "`n") k
+        }
+        if (list = "") {
+            MsgBox("정리본에 주말·공휴일 전표가 없습니다.", title, "Iconi T8")
+            return "STOP"
+        }
+        arrL := StrSplit(Sort(list), "`n")
+        tpl.Copy(, wb.Worksheets.Item(wb.Worksheets.Count))          ; 맨 끝에 복사 (모양·이름 그대로)
         ws := wb.Worksheets.Item(wb.Worksheets.Count)
         nm := "주말·공휴일 전표"
         Loop 9 {
@@ -1474,40 +1405,29 @@ ExcelHolidaySheet() {
                 break
             }
         }
+        ws.Activate()
         if ws.AutoFilterMode
             ws.AutoFilterMode := false
-        ; 지울 행(주말·공휴일이 아닌 전표)을 빈 열에 표시 → 그 열로 걸러 보이는 행만 한 번에 삭제
-        del := last - keep
-        if (del > 0) {
-            fc := uCol + 3
-            flags := ComObjArray(12, last + 1, 1)
-            flags[0, 0] := "삭제표시"
-            Loop last
-                flags[A_Index, 0] := keepRow.Has(A_Index) ? "" : "x"
-            fr := ws.Range(ws.Cells(hr, fc), ws.Cells(hr + last, fc))
-            fr.Value2 := flags
-            fr.AutoFilter(1, "x")
-            try ws.Range(ws.Cells(hr + 1, fc), ws.Cells(hr + last, fc)).SpecialCells(12).EntireRow.Delete()
-            ws.AutoFilterMode := false
-            ws.Columns(fc).Clear()
-        }
-        xl.Calculation := calcOld, calcOld := ""
-        xl.ScreenUpdating := true
-        ws.Activate()
-        win := xl.ActiveWindow
-        win.FreezePanes := false
-        win.ScrollRow := 1, win.ScrollColumn := 1
-        ws.Cells(hr + 1, 3).Select()
-        win.FreezePanes := true
-        ws.Cells(hr + 1, 2).Select()
+        hr := JournalHeaderRow(ws), ds := hr + 2
+        ur := ws.UsedRange
+        uRow := ur.Row + ur.Rows.Count - 1
+        if (uRow >= ds)
+            ws.Range(ws.Cells(ds, 1), ws.Cells(uRow, 2)).ClearContents()
+        ws.Range(ws.Cells(ds, 2), ws.Cells(ds - 1 + arrL.Length, 2)).NumberFormat := "@"
+        arr := ComObjArray(12, arrL.Length, 1)
+        for i, v in arrL
+            arr[i - 1, 0] := v
+        ws.Range(ws.Cells(ds, 2), ws.Cells(ds - 1 + arrL.Length, 2)).Value2 := arr
     } catch as err {
-        try xl.Calculation := (calcOld != "" ? calcOld : -4105)
-        try xl.AutoFilterMode := false
         try xl.ScreenUpdating := true
         MsgBox("주말·공휴일 전표 시트를 만들지 못했습니다.`n`n" err.Message, title, "Icon! T10")
         return "STOP"
     }
-    TrayTip("대문자아니에요", "주말·공휴일 전표 " keep "건을 '" ws.Name "' 시트로 만들었습니다.", 1)
+    for f in [ExcelJournalPrep, ExcelJournalFill, ExcelCollapseZeroCols]   ; J J 와 같은 세 단계
+        if (f() = "STOP")
+            return "STOP"
+    try ws.Range("B" ds).Select()
+    TrayTip("대문자아니에요", "주말·공휴일 전표 " arrL.Length "건을 '" ws.Name "' 시트로 만들었습니다.", 1)
     try WinActivate("ahk_id " hw)
 }
 
@@ -1974,13 +1894,13 @@ ExcelJournalFill() {
         xl.ScreenUpdating := false
         calcOld := xl.Calculation
         xl.Calculation := -4135                                       ; 수동 계산
-        dup := JournalSplitDupCols(ws, hr, ds, last, jc)             ; 한 전표에 같은 계정이 여러 줄이면 그 계정 열을 줄 수만큼 (2026-12-23)
+        dup := JournalSplitDupCols(ws, hr, ds, last, jc)             ; 한 전표에 같은 계정의 양수·음수가 함께 있으면 두 열로 (2026-12-23)
         if dup.Count {
             ur := ws.UsedRange, uCol := ur.Column + ur.Columns.Count - 1
             jc := JournalCols(ws.Range(ws.Cells(hr, 1), ws.Cells(hr, uCol)).Value2, uCol)
         }
         JournalWriteFormulas(ws, tr, last, jc)                        ; 틀 행 + 전표 행 모두
-        JournalDupFormulas(ws, hr, tr, last, jc, dup)                 ; 여러 줄 계정 열만 n번째 줄 금액으로
+        JournalDupFormulas(ws, hr, tr, last, jc, dup)                 ; 나눈 계정 열만 양수 합계 · 음수 합계로
         xl.Calculation := calcOld, calcOld := ""
         xl.ScreenUpdating := true
     } catch as err {
@@ -1992,22 +1912,29 @@ ExcelJournalFill() {
     try WinActivate("ahk_id " hw)
 }
 
-; 엑셀: Caps Lock + J J - 한 전표 안에 같은 계정이 여러 줄이면(예: 차변 8억·대변 8억 상계) 그 계정 열을 줄 수만큼 나란히 둠 - 2026-12-23
+; 엑셀: Caps Lock + J J - 한 전표 안에 같은 계정의 양수·음수가 함께 있으면(예: 차변 8억·대변 8억 상계) 그 계정 열을 두 열(양수·음수)로 나눔 - 2026-12-23
 ;   ① 전에 넣은 열(바로 왼쪽 열과 제목이 같은 열)을 먼저 지움 ② 찾은 전표들에서 (전표, 계정)별 줄 수를 세어 계정마다 가장 많은 줄 수
-;   ③ 2줄 이상인 계정 열 오른쪽에 (줄 수 - 1)개 열을 넣고 그 열을 통째로 복사(제목·1·2행 합계 수식·서식)
+;   ③ 양수·음수가 함께 있는 계정 열 오른쪽에 1개 열을 넣고 그 열을 통째로 복사(제목·1·2행 합계 수식·서식)
 ;   반환: Map(계정 제목 → 줄 수) - 2줄 이상인 계정만. 이름(분개_…)을 못 찾으면 빈 Map
 JournalSplitDupCols(ws, hr, ds, last, jc) {
     dup := Map()
+    hv := ws.Range(ws.Cells(hr, 1), ws.Cells(hr, jc.acctEnd)).Value2   ; ① 지난번에 넣은 열 지우기 (제목이 바로 왼쪽과 같은 열, 이어진 것은 한 번에)
     c := jc.acctEnd
-    while (c > jc.first) {                                          ; ① 지난번에 넣은 열 지우기
-        if (Trim(ws.Cells(hr, c).Text) != "" && Trim(ws.Cells(hr, c).Text) = Trim(ws.Cells(hr, c - 1).Text))
-            ws.Columns(c).Delete()
+    while (c > jc.first) {
+        h := SafeArrStr(hv, 1, c)
+        if (h != "" && h = SafeArrStr(hv, 1, c - 1)) {
+            e := c
+            while (c - 1 > jc.first && SafeArrStr(hv, 1, c - 1) = h && SafeArrStr(hv, 1, c - 2) = h)
+                c--
+            ws.Range(ws.Cells(1, c), ws.Cells(1, e)).EntireColumn.Delete()
+        }
         c--
     }
     JournalNamesTrim(ws)                                            ; 이름(분개_…)을 원본의 실제 마지막 행까지로
     try {
         rd := ws.Names.Item("분개_일자전표").RefersToRange
         ra := ws.Names.Item("분개_C계정").RefersToRange
+        rm := ws.Names.Item("분개_금액").RefersToRange
     } catch
         return dup
     vset := Map()
@@ -2017,19 +1944,23 @@ JournalSplitDupCols(ws, hr, ds, last, jc) {
             vset[v] := 1
     if !vset.Count
         return dup
-    dv := rd.Value2, av := ra.Value2                                ; ② (전표, 계정)별 줄 수
-    nr := Min(rd.Rows.Count, ra.Rows.Count)
-    cnt := Map(), mx := Map()
+    dv := rd.Value2, av := ra.Value2, mv := rm.Value2               ; ② (전표, 계정)별로 양수·음수가 함께 있는지
+    nr := Min(rd.Rows.Count, ra.Rows.Count, rm.Rows.Count)
+    sg := Map(), mx := Map()
     Loop nr {
         i := A_Index
         v := SafeArrStr(dv, i, 1)
         if !vset.Has(v)
             continue
         a := SafeArrStr(av, i, 1)
+        m := 0
+        try m := mv[i, 1]
+        if !IsNumber(m) || m = 0
+            continue
         k := v "|" a
-        cnt[k] := (cnt.Has(k) ? cnt[k] : 0) + 1
-        if (cnt[k] > (mx.Has(a) ? mx[a] : 0))
-            mx[a] := cnt[k]
+        sg[k] := (sg.Has(k) ? sg[k] : 0) | (m > 0 ? 1 : 2)          ; 1 = 양수, 2 = 음수, 3 = 둘 다
+        if (sg[k] = 3)
+            mx[a] := 2                                              ; 양수 열 + 음수 열
     }
     ur := ws.UsedRange, uCol := ur.Column + ur.Columns.Count - 1
     jc2 := JournalCols(ws.Range(ws.Cells(hr, 1), ws.Cells(hr, uCol)).Value2, uCol)
@@ -2048,8 +1979,8 @@ JournalSplitDupCols(ws, hr, ds, last, jc) {
     return dup
 }
 
-; 여러 줄 계정 열(같은 제목이 나란히 있는 열들)에 "그 전표의 그 계정 n번째 줄 금액" 수식 - n = 왼쪽부터 같은 제목이 몇 번째인지
-;   예) =IFERROR(INDEX(FILTER(분개_금액,(분개_일자전표=$B6)*(분개_C계정=E$4)),COUNTIF($C$4:E$4,E$4)),0)
+; 나눈 계정 열(같은 제목 두 열)에 양수 합계 · 음수 합계 수식 - 왼쪽 열 = 양수(차변), 오른쪽 열 = 음수(대변) (2026-12-23 줄마다 → 부호별로)
+;   예) =SUMIFS(분개_금액,분개_일자전표,$B6,분개_C계정,E$4,분개_금액,IF(COUNTIF($C$4:E$4,E$4)=1,">0","<0"))
 JournalDupFormulas(ws, hr, r1, r2, jc, dup) {
     if !dup.Count
         return
@@ -2066,7 +1997,8 @@ JournalDupFormulas(ws, hr, r1, r2, jc, dup) {
         while (e + 1 <= jc.acctEnd && Trim(ws.Cells(hr, e + 1).Text) = a)
             e++
         L := colLetter(c)
-        f := "=IFERROR(INDEX(FILTER(분개_금액,(분개_일자전표=$B" r1 ")*(분개_C계정=" L "$" hr ")),COUNTIF($" F "$" hr ":" L "$" hr "," L "$" hr ")),0)"
+        q := '"'
+        f := "=SUMIFS(분개_금액,분개_일자전표,$B" r1 ",분개_C계정," L "$" hr ",분개_금액,IF(COUNTIF($" F "$" hr ":" L "$" hr "," L "$" hr ")=1," q ">0" q "," q "<0" q "))"
         ws.Range(ws.Cells(r1, c), ws.Cells(r2, e)).Formula2 := f
         c := e + 1
     }
@@ -6715,7 +6647,7 @@ JobStepName(f) {
         "ExcelJournalCheckMarks", "임시 행 표시 확인",
         "ExcelSaveAsBinary", ".xlsb 로 저장",
         "CapsRun", "Caps Lock + B (.xlsb 로 저장)",
-        "ExcelJournalBuild", "정리본 · 모든 전표 만들기",
+        "ExcelJournalBuild", "정리본 · 전표 검색 틀 만들기",
         "ExcelMakeSearchSheet", "전표 검색 시트 만들기",
         "ExcelMakePartnerPivot", "거래처 검색 시트 만들기",
         "ExcelSaveActive", "저장")
@@ -6813,10 +6745,10 @@ BuiltinFuncDesc(name, arg := "") {
         "ExcelMakeSearchSheet", "엑셀: 맨 끝 시트(모든 전표)를 복사해 전표 검색 시트 만들기 (제목 바로 아래 한 줄에만 수식, 일자-전표는 빈칸)",
         "ExcelJournalDropGaps", "엑셀: 맨 끝 시트(모든 전표)에서 빈 열 두 개(C열, 마지막 계정과 적요 사이)와 빈 3행을 지우고 Balance 를 계정 열만 더하게 고침",
         "ExcelMakePartnerPivot", "엑셀: 거래처 검색 시트에 피벗 테이블 (필터 C계정 · 행 일자-전표 · 열 거래처 · 값 +차변/-대변 합계)",
-        "ExcelJournalBuild", "엑셀: 임시 행(1행 표시)이 있는 분개장 원본 시트를 한 번에 읽어 앱 안에서 계산 → 정리본(원장 (2))과 모든 전표(값) 시트 만들기",
+        "ExcelJournalBuild", "엑셀: 임시 행(1행 표시)이 있는 분개장 원본 시트를 한 번에 읽어 앱 안에서 계산 → 정리본(원장 (2))과 전표 검색 틀 시트 만들기",
         "ExcelSaveActive", "엑셀: 지금 통합 문서 저장",
         "ExcelThousandFmt", "엑셀: 블록(선택 영역)에 사용자 지정 서식 #,##0,;[Red](#,##0,);- 넣기",
-        "ExcelHolidaySheet", "엑셀: '모든 전표' 시트에서 주말·공휴일(대체·임시 공휴일 포함) 전표만 남긴 시트를 같은 모양으로 만들기",
+        "ExcelHolidaySheet", "엑셀: 정리본에서 주말·공휴일(대체·임시 공휴일 포함) 전표를 모아 전표 검색과 같은 모양 시트로 만들기 (J J 방식)",
         "ExcelSelectRow", "엑셀: 지금 칸의 행 전체 선택 (Shift+Space 대신)",
         "WehagoUploadFromExplorer", "로그인해 둔 위하고 창(앱·브라우저)을 앞으로 띄우기",
         "ExcelSelSortUnique", "엑셀: 블록(선택 영역)만 첫 줄 = 제목행으로 정렬 → 중복 제거 (인자 asc 오름차순 / desc 내림차순)",
